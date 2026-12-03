@@ -1,0 +1,28 @@
+# Dependencies and builds
+node_modules
+dist
+dist-ssr
+*.tsbuildinfo
+
+# Infra
+infra/cdk.out
+
+# Local uploads (dev storage)
+apps/server/uploads
+
+# Env and logs
+.env
+.env.*
+!.env.example
+*.local
+logs
+*.log
+npm-debug.log*
+
+# Editors / OS
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.sw?
