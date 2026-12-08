@@ -8,8 +8,10 @@ import {
   layoutPages,
   shapeVerticalBounds,
   translateShapeY,
+  type CircleShape,
   type ImportDocumentRequest,
   type Page,
+  type RectShape,
   type RoomState,
   type Shape,
   type User,
@@ -23,8 +25,36 @@ export function blankPage(): Page {
 export interface LeaveResult {
   /** Set when the host left and another user took over. */
   newHost?: User;
-  /** True when nobody is left and the room should be discarded. */
+  /** True when nobody is left and nobody's place is being held, so the room should be discarded. */
   empty: boolean;
+}
+
+export type JoinResult =
+  | { ok: true; /** Earlier connection of the same person, now replaced. */ replacedId?: string }
+  | { ok: false; reason: 'locked' | 'removed' | 'full' };
+
+/** 'ignored' = not allowed or stale; 'too_long' and 'full' = a limit was hit and the drawer should be told. */
+export type DrawResult = 'ok' | 'ignored' | 'too_long' | 'full';
+
+/** Drawing memory shared by every room, in coordinates (about 8 bytes each). */
+export interface PointBudget {
+  used: number;
+  limit: number;
+}
+
+/** Rough memory cost of a shape beyond its points, in coordinates. */
+const SHAPE_WEIGHT = 30;
+/** Session keys remembered per room, so a stream of new keys can't grow it forever. */
+const MAX_REMEMBERED_KEYS = 2_000;
+
+function pointCount(shape: Shape | undefined): number {
+  return shape && 'points' in shape ? shape.points.length : 0;
+}
+
+function remember(keys: Set<string>, key: string): void {
+  keys.delete(key);
+  keys.add(key);
+  if (keys.size > MAX_REMEMBERED_KEYS) keys.delete(keys.values().next().value!);
 }
 
 /**
@@ -38,14 +68,44 @@ export class Room {
   pages: Page[] = Array.from({ length: DEFAULT_PAGE_COUNT }, blankPage);
   view: View | null = null;
   users: User[] = [];
-  private drawers = new Set<string>();
+  locked = false;
+  /** When the host's connection dropped, or null. Their place is held until expireHost(). */
+  hostAwaySince: number | null = null;
+  /** When the last person disconnected, or null. */
+  emptySince: number | null = null;
+  uploadCount = 0;
+  uploadBytes = 0;
+
+  /** Session keys identify people across reconnects. They are private: never put them in a snapshot or a log. */
+  private keys = new Map<string, string>();
+  private hostKey: string | null = null;
+  private drawerKeys = new Set<string>();
+  private admittedKeys = new Set<string>();
+  private removedKeys = new Set<string>();
+  private fileUrls = new Set<string>();
+
+  /** The shape each user is currently drawing; the only one they may extend or resize. */
+  private activeShapes = new Map<string, string>();
+  /** Snapshots share shape objects with the board, so shapes are replaced and never mutated. */
   private undoStack: Shape[][] = [];
   private redoStack: Shape[][] = [];
+  private points = 0;
+  /** Points kept alive by the snapshot taken at the last clear. */
+  private clearedPoints = 0;
+  private charged = 0;
 
-  constructor(readonly id: string) {}
+  constructor(
+    readonly id: string,
+    private readonly budget: PointBudget = { used: 0, limit: Infinity },
+  ) {}
 
   get allowedDrawers(): string[] {
-    return [...this.drawers];
+    return this.users.filter((u) => this.canDraw(u.id)).map((u) => u.id);
+  }
+
+  /** Coordinates currently on the board. */
+  get size(): number {
+    return this.points;
   }
 
   get isFull(): boolean {
@@ -57,37 +117,85 @@ export class Room {
   }
 
   canDraw(userId: string): boolean {
-    return this.drawers.has(userId);
+    const key = this.keys.get(userId);
+    return key !== undefined && this.drawerKeys.has(key);
   }
 
-  /** Adds a user. The first user (or first after the host left) becomes host. */
-  join(user: User): { becameHost: boolean } {
-    this.users = this.users.filter((u) => u.id !== user.id);
-    this.users.push(user);
-    if (!this.hostId) {
-      this.setHost(user);
-      return { becameHost: true };
+  /** Adds a user. The first user becomes host; a returning key gets its host role and permission back. */
+  join(user: User, sessionKey: string): JoinResult {
+    if (this.removedKeys.has(sessionKey)) return { ok: false, reason: 'removed' };
+    if (this.locked && !this.admittedKeys.has(sessionKey)) return { ok: false, reason: 'locked' };
+    const previous = this.users.findIndex((u) => this.keys.get(u.id) === sessionKey);
+    if (previous === -1 && this.isFull) return { ok: false, reason: 'full' };
+
+    let replacedId: string | undefined;
+    if (previous === -1) {
+      this.users = [...this.users, user];
+    } else {
+      replacedId = this.users[previous]!.id;
+      this.users = this.users.with(previous, user);
+      this.keys.delete(replacedId);
+      this.activeShapes.delete(replacedId);
     }
-    return { becameHost: false };
+    this.keys.set(user.id, sessionKey);
+    remember(this.admittedKeys, sessionKey);
+    this.emptySince = null;
+    if (this.hostKey === null || this.hostKey === sessionKey) this.setHost(user);
+    return replacedId === undefined ? { ok: true } : { ok: true, replacedId };
   }
 
+  /** The user chose to leave: a host hands over straight away. */
   leave(userId: string): LeaveResult {
-    this.users = this.users.filter((u) => u.id !== userId);
-    this.drawers.delete(userId);
-    if (this.users.length === 0) return { empty: true };
-    if (this.hostId === userId) {
-      const next = this.users[0]!;
-      this.setHost(next);
-      return { newHost: next, empty: false };
+    const wasHost = this.isHost(userId);
+    const key = this.keys.get(userId);
+    if (key !== undefined) this.drawerKeys.delete(key);
+    this.dropUser(userId);
+    if (wasHost) {
+      this.hostKey = null;
+      this.hostId = null;
+      const newHost = this.promoteNext();
+      if (newHost) return { newHost, empty: false };
     }
-    return { empty: false };
+    return { empty: this.users.length === 0 && this.hostKey === null };
+  }
+
+  /** The connection dropped: keep the user's role and permission for when they return. */
+  disconnect(userId: string): { hostAway: boolean } {
+    const hostAway = this.isHost(userId);
+    this.dropUser(userId);
+    if (hostAway) {
+      this.hostId = null;
+      this.hostAwaySince = Date.now();
+    }
+    return { hostAway };
+  }
+
+  /** Gives up waiting for an absent host. Returns the new host if somebody is there to take over. */
+  expireHost(): User | undefined {
+    return this.hostId === null ? this.promoteNext() : undefined;
+  }
+
+  /** Host only. The removed person's key can't rejoin this room. */
+  removeUser(requesterId: string, userId: string): boolean {
+    const key = this.keys.get(userId);
+    if (!this.isHost(requesterId) || userId === requesterId || key === undefined) return false;
+    this.drawerKeys.delete(key);
+    this.admittedKeys.delete(key);
+    remember(this.removedKeys, key);
+    this.dropUser(userId);
+    return true;
+  }
+
+  setLocked(requesterId: string, locked: boolean): boolean {
+    if (!this.isHost(requesterId) || this.locked === locked) return false;
+    this.locked = locked;
+    return true;
   }
 
   togglePermission(requesterId: string, userId: string): boolean {
-    if (!this.isHost(requesterId) || userId === this.hostId) return false;
-    if (!this.users.some((u) => u.id === userId)) return false;
-    if (this.drawers.has(userId)) this.drawers.delete(userId);
-    else this.drawers.add(userId);
+    const key = this.keys.get(userId);
+    if (!this.isHost(requesterId) || userId === this.hostId || key === undefined) return false;
+    if (!this.drawerKeys.delete(key)) this.drawerKeys.add(key);
     return true;
   }
 
@@ -97,36 +205,49 @@ export class Room {
     return true;
   }
 
-  addShape(userId: string, shape: Shape): boolean {
-    if (!this.canDraw(userId)) return false;
-    if (this.shapes.length >= LIMITS.shapesPerRoom) return false;
-    if (this.shapes.some((s) => s.id === shape.id)) return false;
+  addShape(userId: string, shape: Shape): DrawResult {
+    if (!this.canDraw(userId)) return 'ignored';
+    if (this.shapes.some((s) => s.id === shape.id)) return 'ignored';
+    if (this.shapes.length >= LIMITS.shapesPerRoom || !this.fits(pointCount(shape))) return 'full';
     this.pushUndo();
     this.shapes.push(shape);
-    return true;
+    this.activeShapes.set(userId, shape.id);
+    this.points += pointCount(shape);
+    this.settle();
+    return 'ok';
   }
 
-  updateShape(userId: string, shape: Shape): boolean {
-    if (!this.canDraw(userId)) return false;
-    const index = this.shapes.findIndex((s) => s.id === shape.id);
+  updateShape(userId: string, shape: RectShape | CircleShape): boolean {
+    const index = this.activeIndex(userId, shape.id);
     if (index === -1 || this.shapes[index]!.type !== shape.type) return false;
     this.shapes[index] = shape;
     return true;
   }
 
-  extendStroke(userId: string, id: string, points: number[]): boolean {
-    if (!this.canDraw(userId)) return false;
-    const shape = this.shapes.find((s) => s.id === id);
-    if (!shape || (shape.type !== 'pencil' && shape.type !== 'eraser')) return false;
-    if (shape.points.length + points.length > LIMITS.pointsPerStroke) return false;
-    shape.points.push(...points);
-    return true;
+  extendStroke(userId: string, id: string, points: number[]): DrawResult {
+    const index = this.activeIndex(userId, id);
+    const shape = this.shapes[index];
+    if (!shape || !('points' in shape)) return 'ignored';
+    const tooLong = shape.points.length + points.length > LIMITS.pointsPerStroke;
+    if (tooLong || !this.fits(points.length)) {
+      // End the stroke, so the drawer is told once and not on every following message.
+      this.activeShapes.delete(userId);
+      return tooLong ? 'too_long' : 'full';
+    }
+    this.shapes[index] = { ...shape, points: [...shape.points, ...points] };
+    this.points += points.length;
+    this.settle();
+    return 'ok';
   }
 
+  /** Can be undone, but earlier steps can't: otherwise drawing and clearing in a loop would keep 50 full boards alive. */
   clear(userId: string): boolean {
     if (!this.canDraw(userId) || this.shapes.length === 0) return false;
-    this.pushUndo();
+    this.clearedPoints = this.points + this.shapes.length * SHAPE_WEIGHT;
+    this.undoStack = [this.shapes];
+    this.redoStack = [];
     this.shapes = [];
+    this.recount();
     return true;
   }
 
@@ -136,6 +257,7 @@ export class Room {
     if (!previous) return false;
     this.redoStack.push(this.shapes);
     this.shapes = previous;
+    this.recount();
     return true;
   }
 
@@ -145,7 +267,13 @@ export class Room {
     if (!next) return false;
     this.undoStack.push(this.shapes);
     this.shapes = next;
+    this.recount();
     return true;
+  }
+
+  /** Records an upload link issued to this room. Only these files can be imported here. */
+  addUpload(fileUrl: string): void {
+    this.fileUrls.add(fileUrl);
   }
 
   /**
@@ -153,7 +281,8 @@ export class Room {
    * the imported pages replace it; otherwise they are appended at the end.
    */
   importDocument(userId: string, doc: ImportDocumentRequest): boolean {
-    if (!this.canDraw(userId)) return false;
+    if (!this.canDraw(userId) || !this.fileUrls.has(doc.fileUrl)) return false;
+    if (doc.fileUrl.endsWith('.pdf') !== (doc.kind === 'pdf')) return false;
     const replace = this.shapes.length === 0 && this.pages.every((p) => !p.background);
     const imported: Page[] = doc.pages.map((size, i) => ({
       id: randomUUID(),
@@ -202,6 +331,8 @@ export class Room {
     this.pages = this.pages.filter((p) => p.id !== pageId);
     this.undoStack = [];
     this.redoStack = [];
+    this.clearedPoints = 0;
+    this.recount();
     return true;
   }
 
@@ -212,20 +343,66 @@ export class Room {
       pages: this.pages,
       hostId: this.hostId,
       hostName: this.hostName,
+      locked: this.locked,
       view: this.view,
       users: this.users,
       allowedDrawers: this.allowedDrawers,
     };
   }
 
+  /** Returns this room's share of the drawing budget. Call when discarding the room. */
+  dispose(): void {
+    this.budget.used -= this.charged;
+    this.charged = 0;
+  }
+
   private setHost(user: User): void {
+    const key = this.keys.get(user.id)!;
+    this.hostKey = key;
     this.hostId = user.id;
     this.hostName = user.username;
-    this.drawers.add(user.id);
+    this.hostAwaySince = null;
+    this.drawerKeys.add(key);
+  }
+
+  private promoteNext(): User | undefined {
+    const next = this.users[0];
+    if (next) this.setHost(next);
+    return next;
+  }
+
+  private dropUser(userId: string): void {
+    this.users = this.users.filter((u) => u.id !== userId);
+    this.keys.delete(userId);
+    this.activeShapes.delete(userId);
+    if (this.users.length === 0) this.emptySince = Date.now();
+  }
+
+  /** Index of the shape if this user may draw and is currently drawing it, otherwise -1. */
+  private activeIndex(userId: string, shapeId: string): number {
+    if (!this.canDraw(userId) || this.activeShapes.get(userId) !== shapeId) return -1;
+    return this.shapes.findLastIndex((s) => s.id === shapeId);
+  }
+
+  private fits(extra: number): boolean {
+    return (
+      this.points + extra <= LIMITS.pointsPerRoom && this.budget.used + extra + SHAPE_WEIGHT <= this.budget.limit
+    );
+  }
+
+  private recount(): void {
+    this.points = this.shapes.reduce((sum, shape) => sum + pointCount(shape), 0);
+    this.settle();
+  }
+
+  private settle(): void {
+    const weight = this.points + this.shapes.length * SHAPE_WEIGHT + this.clearedPoints;
+    this.budget.used += weight - this.charged;
+    this.charged = weight;
   }
 
   private pushUndo(): void {
-    this.undoStack.push(structuredClone(this.shapes));
+    this.undoStack.push([...this.shapes]);
     if (this.undoStack.length > LIMITS.undoDepth) this.undoStack.shift();
     this.redoStack = [];
   }

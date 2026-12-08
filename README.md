@@ -9,6 +9,7 @@ A real-time classroom whiteboard. A teacher (the host) opens a room, imports a P
 - Follow the host's view, look around freely, then snap back
 - Import PDFs (one page per PDF page) and PNG, JPEG or WebP images. For PowerPoint, Keynote or Google Slides, use **Save as PDF** first
 - Add and remove pages
+- Host controls: lock the room, remove people, choose who can draw
 - Export the whole board, including imported pages, as a PDF
 - Invite links (`?room=<id>`), and automatic rejoin after a connection drop
 
@@ -61,6 +62,16 @@ Open http://localhost:8080. nginx serves the built app and routes `/api`, `/sock
 | `UPLOAD_DIR` | `./uploads` | Where local uploads are saved |
 | `S3_BUCKET` / `AWS_REGION` | (none) | Required when `STORAGE=s3` |
 | `CORS_ORIGIN` | empty | Comma-separated origins. Only needed if the web app is served from a different origin |
+
+## Security and limits
+
+Anyone can open a room, so the server limits what one person, network or room can use. Rates and quotas are in `apps/server/src/security/limits.ts`; board and file sizes are in `packages/shared/src/constants.ts`.
+
+- **Host role:** each tab has a private session key. A host who drops out has 60 seconds to return before someone else takes over. Rooms are in memory, so after a server restart the first person to reconnect becomes host.
+- **Lock and remove:** removing someone blocks their session key, but a new tab gets a new key. Lock the room as well to keep them out.
+- **Rate limits:** tight per connection, loose per IP, because a whole school often shares one address. The IP is the last `X-Forwarded-For` entry, so the server must sit behind exactly one proxy.
+- **Memory:** each board and the whole server have a cap on stored coordinates. Clearing the board can be undone, but steps before the clear can't.
+- **Uploads:** 20 MB per file, 30 files and 300 MB per room, plus allowances per IP (1 GB) and for the whole site (2 GB) that refill over 24 hours and reset when the server restarts. The file type is part of the signed S3 link. Files aren't scanned for malware.
 
 ## Deploying to AWS
 

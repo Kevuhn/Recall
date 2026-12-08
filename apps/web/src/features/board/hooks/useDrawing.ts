@@ -30,15 +30,17 @@ export function useDrawing({ layout, enabled, tool, color, strokeWidth, actions,
     if (!shape || !dirty.current) return;
     dirty.current = false;
 
-    const snapshot = shape.type === 'pencil' || shape.type === 'eraser' ? { ...shape, points: [...shape.points] } : { ...shape };
-    updateShapesLocally((shapes) => shapes.map((s) => (s.id === snapshot.id ? snapshot : s)));
+    const show = (snapshot: Shape) => updateShapesLocally((shapes) => shapes.map((s) => (s.id === snapshot.id ? snapshot : s)));
 
-    if (shape.type === 'pencil' || shape.type === 'eraser') {
+    if ('points' in shape) {
+      show({ ...shape, points: [...shape.points] });
       if (unsentPoints.current.length > 0) {
         actions.extendStroke(shape.id, unsentPoints.current);
         unsentPoints.current = [];
       }
     } else {
+      const snapshot = { ...shape };
+      show(snapshot);
       actions.updateShape(snapshot);
     }
   }, [actions, updateShapesLocally]);
@@ -113,5 +115,14 @@ export function useDrawing({ layout, enabled, tool, color, strokeWidth, actions,
     current.current = null;
   }, [flush]);
 
-  return { onPointerDown, onPointerMove, onPointerUp };
+  /** Stops the current drawing without sending anything more. */
+  const cancel = useCallback(() => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+    current.current = null;
+    dirty.current = false;
+    unsentPoints.current = [];
+  }, []);
+
+  return { handlers: { onPointerDown, onPointerMove, onPointerUp }, cancel };
 }

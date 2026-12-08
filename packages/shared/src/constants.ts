@@ -17,10 +17,15 @@ export const LIMITS = {
   shapesPerRoom: 10_000,
   /** Flat [x1, y1, x2, y2, ...] array length for a single stroke. */
   pointsPerStroke: 20_000,
+  /** Most coordinates one draw_shape or extend_stroke message may carry. */
+  pointsPerMessage: 2_000,
+  /** Coordinates on one board, about 8 MB of server memory. */
+  pointsPerRoom: 1_000_000,
   pagesPerRoom: 200,
   pagesPerImport: 150,
   undoDepth: 50,
   usersPerRoom: 100,
+  sessionKeyLength: 64,
   uploadBytes: 20 * 1024 * 1024,
 } as const;
 

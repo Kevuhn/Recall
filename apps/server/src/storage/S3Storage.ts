@@ -29,7 +29,11 @@ export class S3Storage implements Storage {
       ContentType: contentType,
       ContentLength: size,
     });
-    const uploadUrl = await getSignedUrl(this.client, command, { expiresIn: 300 });
+    const uploadUrl = await getSignedUrl(this.client, command, {
+      expiresIn: 300,
+      // Content-Type is left out of the signature by default, which would let someone upload a web page as a "PDF".
+      signableHeaders: new Set(['host', 'content-type', 'content-length']),
+    });
     return {
       uploadUrl,
       method: 'PUT',

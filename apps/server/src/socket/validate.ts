@@ -12,7 +12,7 @@ const strokeShape = z.object({
   type: z.enum(['pencil', 'eraser']),
   color,
   strokeWidth,
-  points: z.array(coord).max(LIMITS.pointsPerStroke),
+  points: z.array(coord).max(LIMITS.pointsPerMessage),
 });
 
 const rectShape = z.object({
@@ -38,14 +38,18 @@ const circleShape = z.object({
 
 export const shapeSchema = z.discriminatedUnion('type', [strokeShape, rectShape, circleShape]) satisfies z.ZodType<Shape>;
 
+/** Only rects and circles are resized; strokes grow through extend_stroke. */
+export const resizeSchema = z.discriminatedUnion('type', [rectShape, circleShape]);
+
 export const joinSchema = z.object({
   roomId: z.string().trim().min(1).max(LIMITS.roomIdLength),
   username: z.string().trim().min(1).max(LIMITS.usernameLength),
+  sessionKey: z.string().min(16).max(LIMITS.sessionKeyLength),
 });
 
 export const extendStrokeSchema = z.object({
   id,
-  points: z.array(coord).min(2).max(2_000),
+  points: z.array(coord).min(2).max(LIMITS.pointsPerMessage),
 });
 
 export const viewSchema = z.object({
@@ -55,6 +59,8 @@ export const viewSchema = z.object({
 }) satisfies z.ZodType<View>;
 
 export const idSchema = id;
+
+export const lockedSchema = z.boolean();
 
 export const uploadRequestSchema = z.object({
   filename: z.string().min(1).max(255),

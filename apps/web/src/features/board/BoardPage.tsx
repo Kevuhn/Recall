@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type Konva from 'konva';
-import { WifiOff } from 'lucide-react';
+import { UserX, WifiOff } from 'lucide-react';
 import { layoutPages, type DrawTool, type PageRect, type Tool } from '@recall/shared';
 import { ImportButton } from '../import/ImportButton';
 import { BoardStage } from './components/BoardStage';
@@ -20,14 +20,19 @@ interface Props {
 }
 
 export function BoardPage({ roomId, username, onLeave }: Props) {
-  const room = useRoom(roomId, username);
+  const [notice, setNotice] = useState<string | null>(null);
+  const cancelDrawing = useRef<() => void>(() => {});
+  const onDrawRejected = useCallback((message: string) => {
+    cancelDrawing.current();
+    setNotice(message);
+  }, []);
+  const room = useRoom(roomId, username, onDrawRejected);
   const { isHost, canDraw, actions } = room;
 
   const [tool, setTool] = useState<Tool>('pencil');
   const [color, setColor] = useState('#000000');
   const [strokeWidth, setStrokeWidth] = useState(3);
   const [spaceHeld, setSpaceHeld] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
 
   const stageRef = useRef<Konva.Stage>(null);
   const inkLayerRef = useRef<Konva.Layer>(null);
@@ -54,6 +59,9 @@ export function BoardPage({ roomId, username, onLeave }: Props) {
     actions,
     updateShapesLocally: room.updateShapesLocally,
   });
+  useEffect(() => {
+    cancelDrawing.current = drawing.cancel;
+  }, [drawing.cancel]);
 
   // Keep the URL shareable: /?room=<id>
   useEffect(() => {
@@ -180,7 +188,7 @@ export function BoardPage({ roomId, username, onLeave }: Props) {
               draggable={panning}
               onWheel={onWheel}
               onDragMove={onDragMove}
-              {...drawing}
+              {...drawing.handlers}
             />
           )}
         </div>
@@ -188,6 +196,11 @@ export function BoardPage({ roomId, username, onLeave }: Props) {
         {!room.connected && room.joined && (
           <div className="absolute left-1/2 top-20 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg bg-amber-100 px-4 py-2 text-sm font-medium text-amber-800 shadow">
             <WifiOff size={16} /> Connection lost — reconnecting…
+          </div>
+        )}
+        {room.connected && room.joined && room.hostId === null && (
+          <div className="absolute left-1/2 top-20 z-30 flex -translate-x-1/2 items-center gap-2 rounded-lg bg-amber-100 px-4 py-2 text-sm font-medium text-amber-800 shadow">
+            <UserX size={16} /> Host disconnected. Waiting for them to return…
           </div>
         )}
         {notice && (
@@ -207,20 +220,25 @@ export function BoardPage({ roomId, username, onLeave }: Props) {
         )}
       </main>
 
-      <Sidebar
-        roomId={roomId}
-        myId={room.myId}
-        hostId={room.hostId}
-        isHost={isHost}
-        users={room.users}
-        allowedDrawers={room.allowedDrawers}
-        pages={layout.pages}
-        onTogglePermission={actions.togglePermission}
-        onGoToPage={goToPage}
-        onRemovePage={actions.removePage}
-        onDownload={download}
-        onLeave={leave}
-      />
+      {room.joined && (
+        <Sidebar
+          roomId={roomId}
+          myId={room.myId}
+          hostId={room.hostId}
+          isHost={isHost}
+          locked={room.locked}
+          users={room.users}
+          allowedDrawers={room.allowedDrawers}
+          pages={layout.pages}
+          onTogglePermission={actions.togglePermission}
+          onRemoveUser={actions.removeUser}
+          onSetLocked={actions.setLocked}
+          onGoToPage={goToPage}
+          onRemovePage={actions.removePage}
+          onDownload={download}
+          onLeave={leave}
+        />
+      )}
     </div>
   );
 }

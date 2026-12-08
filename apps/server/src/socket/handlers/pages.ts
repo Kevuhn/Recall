@@ -1,11 +1,10 @@
 import { isUploadContentType } from '@recall/shared';
-import { isOwnFileUrl } from '../../storage/index.js';
 import type { HandlerContext } from '../types.js';
 import { idSchema, importDocumentSchema, parse, uploadRequestSchema } from '../validate.js';
 
 /** Uploading material and managing the room's pages. */
 export function registerPageHandlers(ctx: HandlerContext): void {
-  const { io, socket, storage, currentRoom } = ctx;
+  const { io, socket, ip, storage, uploads, currentRoom } = ctx;
 
   socket.on('request_upload', async (raw, ack) => {
     if (typeof ack !== 'function') return;
@@ -23,8 +22,14 @@ export function registerPageHandlers(ctx: HandlerContext): void {
       ack({ ok: false, error: 'Only PDF, PNG, JPEG and WebP files can be imported.' });
       return;
     }
+    const refused = uploads.reserve(room, ip, req.size);
+    if (refused) {
+      ack({ ok: false, error: refused });
+      return;
+    }
     try {
       const target = await storage.createUpload(req.contentType, req.size);
+      room.addUpload(target.fileUrl);
       ack({ ok: true, data: target });
     } catch (err) {
       console.error('createUpload failed', err);
@@ -36,7 +41,7 @@ export function registerPageHandlers(ctx: HandlerContext): void {
     if (typeof ack !== 'function') return;
     const room = currentRoom();
     const doc = parse(importDocumentSchema, raw);
-    if (!room || !doc || !isOwnFileUrl(doc.fileUrl) || (doc.kind === 'image' && doc.pages.length !== 1)) {
+    if (!room || !doc || (doc.kind === 'image' && doc.pages.length !== 1)) {
       ack({ ok: false, error: 'Invalid import.' });
       return;
     }

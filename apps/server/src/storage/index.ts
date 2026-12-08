@@ -3,7 +3,7 @@ import { LocalStorage } from './LocalStorage.js';
 import { S3Storage } from './S3Storage.js';
 import type { Storage } from './Storage.js';
 
-export { isOwnFileUrl, type Storage } from './Storage.js';
+export type { Storage } from './Storage.js';
 export { LocalStorage } from './LocalStorage.js';
 
 export function createStorage(config: Config): Storage {

@@ -73,8 +73,11 @@ export interface RoomState {
   roomId: string;
   shapes: Shape[];
   pages: Page[];
+  /** Null while the host is disconnected and their place is being held. */
   hostId: string | null;
   hostName: string | null;
+  /** When true, only people who were already in the room can (re)join. */
+  locked: boolean;
   /** Null until the host first moves their view. */
   view: View | null;
   users: User[];

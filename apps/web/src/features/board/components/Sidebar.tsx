@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Download, FileText, Image as ImageIcon, Link, LogOut, PenTool, X } from 'lucide-react';
+import { Check, Download, FileText, Image as ImageIcon, Link, Lock, LockOpen, LogOut, PenTool, UserX, X } from 'lucide-react';
 import type { PageRect, User } from '@recall/shared';
 import { Logo } from '../../../components/Logo';
 
@@ -8,10 +8,13 @@ interface Props {
   myId: string | undefined;
   hostId: string | null;
   isHost: boolean;
+  locked: boolean;
   users: User[];
   allowedDrawers: string[];
   pages: PageRect[];
   onTogglePermission: (userId: string) => void;
+  onRemoveUser: (userId: string) => void;
+  onSetLocked: (locked: boolean) => void;
   onGoToPage: (rect: PageRect) => void;
   onRemovePage: (pageId: string) => void;
   onDownload: () => void;
@@ -23,7 +26,7 @@ function SectionLabel({ children }: { children: React.ReactNode }) {
 }
 
 export function Sidebar(props: Props) {
-  const { roomId, myId, hostId, isHost, users, allowedDrawers, pages } = props;
+  const { roomId, myId, hostId, isHost, locked, users, allowedDrawers, pages } = props;
   const [copied, setCopied] = useState(false);
 
   const copyInvite = async () => {
@@ -76,6 +79,25 @@ export function Sidebar(props: Props) {
               {copied ? <Check size={14} /> : <Link size={14} />}
               {copied ? 'Link copied' : 'Copy invite link'}
             </button>
+            {isHost ? (
+              <button
+                onClick={() => props.onSetLocked(!locked)}
+                aria-pressed={locked}
+                title={locked ? 'Let new people join' : 'Stop new people joining. Anyone already here can still reconnect.'}
+                className={`mt-2 flex items-center gap-1.5 text-sm font-medium ${
+                  locked ? 'text-amber-600 hover:text-amber-700' : 'text-slate-600 hover:text-blue-600'
+                }`}
+              >
+                {locked ? <Lock size={14} /> : <LockOpen size={14} />}
+                {locked ? 'Room locked (unlock)' : 'Lock room'}
+              </button>
+            ) : (
+              locked && (
+                <div className="mt-2 flex items-center gap-1.5 text-sm font-medium text-amber-600">
+                  <Lock size={14} /> Room locked
+                </div>
+              )
+            )}
           </div>
         </section>
 
@@ -123,6 +145,17 @@ export function Sidebar(props: Props) {
                       title={userCanDraw ? 'Revoke drawing permission' : 'Grant drawing permission'}
                     >
                       <PenTool size={14} />
+                    </button>
+                  )}
+                  {isHost && !isMe && (
+                    <button
+                      onClick={() => {
+                        if (window.confirm(`Remove ${user.username} from the room?`)) props.onRemoveUser(user.id);
+                      }}
+                      className="-ml-2 rounded-md p-1.5 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                      title={`Remove ${user.username}`}
+                    >
+                      <UserX size={14} />
                     </button>
                   )}
                 </li>

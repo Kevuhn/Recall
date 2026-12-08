@@ -7,7 +7,8 @@ import { LocalStorage, type Storage } from './storage/index.js';
 export function createApp(deps: { config: Config; rooms: RoomStore; storage: Storage }): Express {
   const app = express();
   app.disable('x-powered-by');
-  app.set('trust proxy', true);
+  // One proxy (CloudFront or nginx); anything earlier in X-Forwarded-For can be faked.
+  app.set('trust proxy', 1);
 
   if (deps.config.corsOrigins.length > 0) {
     app.use(cors({ origin: deps.config.corsOrigins }));
