@@ -223,7 +223,9 @@ export class RecallStack extends Stack {
         maxSessionDuration: Duration.hours(1),
         assumedBy: new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, {
           StringEquals: { 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com' },
-          StringLike: { 'token.actions.githubusercontent.com:sub': `repo:${props.githubRepo}:ref:refs/heads/main` },
+          // The deploy job sets `environment: production`, so GitHub's subject names the environment, not the branch.
+          // Limit that environment to the main branch in the GitHub repository settings.
+          StringLike: { 'token.actions.githubusercontent.com:sub': `repo:${props.githubRepo}:environment:production` },
         }),
       });
       repository.grantPullPush(deployRole);
