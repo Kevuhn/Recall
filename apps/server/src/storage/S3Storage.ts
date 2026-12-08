@@ -14,7 +14,11 @@ export class S3Storage implements Storage {
     private readonly bucket: string,
     region: string,
   ) {
-    this.client = new S3Client(region ? { region } : {});
+    this.client = new S3Client({
+      ...(region ? { region } : {}),
+      // By default the SDK signs a checksum of the (empty) body into presigned URLs, so S3 rejects the real file.
+      requestChecksumCalculation: 'WHEN_REQUIRED',
+    });
   }
 
   async createUpload(contentType: UploadContentType, size: number): Promise<UploadTarget> {
