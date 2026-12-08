@@ -16,8 +16,12 @@ import {
 import type { Construct } from 'constructs';
 
 export interface RecallStackProps extends StackProps {
-  /** "owner/repo" allowed to deploy from GitHub Actions (main branch). Omit to skip the deploy role. */
-  githubRepo?: string;
+  /**
+   * The repository allowed to deploy, exactly as GitHub writes it in its OIDC tokens: the `sub_claim_prefix` from
+   * https://api.github.com/repos/OWNER/REPO/actions/oidc/customization/sub. Newer repositories include numeric IDs
+   * ("repo:owner@123/repo@456"), so it can't be built from the name alone. Omit to skip the deploy role.
+   */
+  githubSubPrefix?: string;
   /** ARN of an existing GitHub OIDC provider in the account (there can only be one). */
   githubOidcProviderArn?: string;
   /** Email for the $1/month cost alert. Omit to skip the budget. */
@@ -210,7 +214,7 @@ export class RecallStack extends Stack {
 
     // ---------- GitHub Actions deploy role (optional) ----------
     let deployRole: iam.Role | undefined;
-    if (props.githubRepo) {
+    if (props.githubSubPrefix) {
       const provider = props.githubOidcProviderArn
         ? iam.OpenIdConnectProvider.fromOpenIdConnectProviderArn(this, 'GithubOidc', props.githubOidcProviderArn)
         : new iam.OpenIdConnectProvider(this, 'GithubOidc', {
@@ -219,13 +223,15 @@ export class RecallStack extends Stack {
           });
 
       deployRole = new iam.Role(this, 'GithubDeployRole', {
-        description: `Deploys Recall from ${props.githubRepo} (main)`,
+        description: `Deploys Recall from ${props.githubSubPrefix} (production environment)`,
         maxSessionDuration: Duration.hours(1),
         assumedBy: new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, {
-          StringEquals: { 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com' },
           // The deploy job sets `environment: production`, so GitHub's subject names the environment, not the branch.
           // Limit that environment to the main branch in the GitHub repository settings.
-          StringLike: { 'token.actions.githubusercontent.com:sub': `repo:${props.githubRepo}:environment:production` },
+          StringEquals: {
+            'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
+            'token.actions.githubusercontent.com:sub': `${props.githubSubPrefix}:environment:production`,
+          },
         }),
       });
       repository.grantPullPush(deployRole);

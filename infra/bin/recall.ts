@@ -15,7 +15,7 @@ const region = ctx('region') ?? process.env.CDK_DEFAULT_REGION ?? 'us-east-1';
 new RecallStack(app, 'Recall', {
   // The CloudFront prefix-list lookup needs a concrete account and region.
   env: { account, region },
-  githubRepo: ctx('githubRepo'),
+  githubSubPrefix: ctx('githubSubPrefix'),
   githubOidcProviderArn: ctx('githubOidcProviderArn'),
   budgetEmail: ctx('budgetEmail'),
   instanceType: ctx('instanceType'),

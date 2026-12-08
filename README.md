@@ -82,9 +82,9 @@ GitHub Actions ── build image ──► ECR ── SSM "deploy.sh <sha>" ─
    ```bash
    npx -w @recall/infra cdk bootstrap
    ```
-3. Deploy the stack. `githubRepo` creates the deploy role, and `budgetEmail` adds a $1/month cost alert:
+3. Deploy the stack. `githubSubPrefix` creates the deploy role, and `budgetEmail` adds a $1/month cost alert. For `githubSubPrefix`, copy the `sub_claim_prefix` value from `https://api.github.com/repos/<owner>/<repo>/actions/oidc/customization/sub` (it looks like `repo:owner@123/repo@456`):
    ```bash
-   npx -w @recall/infra cdk deploy -c githubRepo=<owner>/<repo> -c budgetEmail=<you@example.com>
+   npx -w @recall/infra cdk deploy -c "githubSubPrefix=<sub_claim_prefix>" -c budgetEmail=<you@example.com>
    ```
    If your account already has a GitHub OIDC provider, also pass `-c githubOidcProviderArn=<arn>`.
 4. In GitHub, open **Settings → Secrets and variables → Actions → Variables** and add these variables from the stack outputs:
