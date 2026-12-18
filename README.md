@@ -1,5 +1,8 @@
 # Recall
 
+Link to the site
+https://d2ndj4t5i4ci54.cloudfront.net/
+
 A real-time classroom whiteboard. A teacher (the host) opens a room, imports a PDF or image (or starts with blank pages), and writes or draws over it. Students join with the room ID or an invite link and see every stroke live. They follow the teacher's view by default, can pan and zoom on their own, and can snap back to the teacher at any time. The host can give individual students permission to draw.
 
 ## Features
